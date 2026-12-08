@@ -1,0 +1,25 @@
+---
+description: Check #boyd-work-updates before starting work so Nick, Seth, Josh and Dan don't duplicate effort. Every merge into development posts there automatically. Every ronintech-ai repo.
+alwaysApply: true
+---
+
+# Boyd work updates: look before you build
+
+`#boyd-work-updates` (`C0CCWHHFCF4`, private, ronintech.ai Slack) is the team's running log of what Nick, Seth, Josh and Dan are shipping. Every push into `development` (boyd, boyd-data) posts a summary there automatically: the commits, the PRs that merged, and the Linear cards they reference, grouped by author (`.github/workflows/boyd-work-updates.yml`, logic in `boyd-pipelines/.github/actions/boyd-work-updates`). The Done-ticket table (`boyd-work-updates-table.mdc`, where present) also lands there.
+
+## Before starting any ticket or feature
+
+1. Read the last 7 days of `#boyd-work-updates`. Use the Ronin Slack connector (`user-Slack--ronin`, `slack_read_channel` on `C0CCWHHFCF4`), never the Yovily `user-Slack` connector. Read threads on anything that looks related.
+2. Check the Linear card (team Ronintech, `RON-###`): state, assignee, and linked PRs. Also run `gh pr list --state open --search "RON-###"` in the repo.
+3. If someone else already has the same card, the same files, or the same feature in flight, **stop and tell Dan** (or whoever asked) who has it and where (PR / card / Slack link) instead of building a second copy. Build on their branch only when asked.
+4. Re-check the channel before opening a PR, and before any long-running change (migrations, infra, promotions), since others may have merged in the meantime.
+
+## Make your work show up correctly
+
+- Branch `{type}/ron-###-slug`, PR title `RON-###: …`, and `RON-###` on its own line in commit bodies (see `ronintech-git.mdc`). The summary finds Linear cards only through these keys; work without a key shows as bare commits.
+- Do not hand-post a duplicate of the automatic merge summary. If it is missing or wrong, follow `.cursor/skills/post-work-update/SKILL.md`.
+
+## Guardrails
+
+- Reading the channel is always fine. Posting to it as Dan follows the Ronin Slack rules: show the exact text, get Dan's yes, post with the user token. Never use a draft card or the MCP send tool.
+- Never print Slack, GitHub or Linear tokens.
