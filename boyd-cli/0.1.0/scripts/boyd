@@ -15,8 +15,8 @@
 #   boyd up|reload|down|logs|local-status   local kind cluster for the boyd checkout you're in
 #   boyd promote            fast-forward boyd main to staging (prod release is still manual)
 #
-# Local and preview commands run the boyd repo's justfile: the checkout you're in if it's a boyd
-# repo, else $BOYD_REPO (default ~/work/ronintech/boyd).
+# Local and preview commands run the boyd repo's justfile: the checkout you're in if its origin is
+# github.com/ronintech-ai/boyd, else $BOYD_REPO (default ~/work/ronintech/boyd).
 set -euo pipefail
 
 self="${BASH_SOURCE[0]}"
@@ -56,10 +56,24 @@ need_api() {
 
 lb_host() { kubectl --context demo -n "$1" get svc "$2" -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'; }
 
+# Exact URLs only: a suffix match also accepts lookalikes such as github.com/not-ronintech-ai/boyd,
+# whose justfile run_just would then execute as the engineer.
+official_boyd_origin() {
+  case "$1" in
+    git@github.com:ronintech-ai/boyd.git | git@github.com:ronintech-ai/boyd | \
+      ssh://git@github.com/ronintech-ai/boyd.git | ssh://git@github.com/ronintech-ai/boyd | \
+      https://github.com/ronintech-ai/boyd.git | https://github.com/ronintech-ai/boyd)
+      return 0
+      ;;
+  esac
+  return 1
+}
+
 boyd_repo() {
-  local top
+  local top origin
   if top=$(git rev-parse --show-toplevel 2>/dev/null) &&
-    git -C "$top" remote get-url origin 2>/dev/null | grep -qE 'ronintech-ai/boyd(\.git)?$'; then
+    origin=$(git -C "$top" remote get-url origin 2>/dev/null) &&
+    official_boyd_origin "$origin"; then
     echo "$top"
   else
     local repo="${BOYD_REPO:-$HOME/work/ronintech/boyd}"
