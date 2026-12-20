@@ -54,7 +54,12 @@ need_api() {
   die "can't reach $env. Connect the VPN first: boyd vpn $env"
 }
 
-lb_host() { kubectl --context demo -n "$1" get svc "$2" -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'; }
+lb_host() {
+  local host
+  host=$(kubectl --context demo -n "$1" get svc "$2" -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')
+  [[ $host =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || die "no load balancer hostname for $1/$2 on demo"
+  echo "$host"
+}
 
 boyd_repo() {
   local top
@@ -136,8 +141,8 @@ cmd_argo() {
     fi
     local host
     host=$(lb_host argocd argocd-server)
-    echo "http://$host  (user admin, password: boyd argo demo password)"
-    open "http://$host"
+    echo "https://$host  (user admin, password: boyd argo demo password)"
+    open "https://$host"
     return
   fi
   need_api "$env"
@@ -157,8 +162,8 @@ cmd_open() {
     need_api demo
     local host
     host=$(lb_host boyd boyd)
-    echo "http://$host"
-    open "http://$host"
+    echo "https://$host"
+    open "https://$host"
     return
   fi
   need_api "$env"
