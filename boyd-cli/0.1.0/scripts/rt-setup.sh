@@ -25,6 +25,10 @@ ENVS=(
   "mgmt:071495507193:-:-"
 )
 
+# Hosts under <env>.boyd.internal the env CA is trusted for. The CA comes from ACM, so anyone who can
+# replace the wildcard cert there supplies it; keychain trust stays limited to these exact names.
+CA_HOSTS=(boyd argocd)
+
 STATE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/boyd"
 AWS_CFG="${AWS_CONFIG_FILE:-$HOME/.aws/config}"
 VPN_DIR="$HOME/.config/AWSVPNClient"
@@ -106,18 +110,44 @@ write_kubeconfig() {
   fi
 }
 
+cert_spki() { openssl x509 -in "$1" -noout -pubkey 2>/dev/null | openssl dgst -sha256 2>/dev/null | awk '{print $NF}'; }
+self_signed() { openssl verify -CAfile "$1" "$1" >/dev/null 2>&1; }
+
 fetch_ca() {
-  # Root of the env's internal CA, from the chain on the wildcard ACM cert.
-  local env=$1 arn chain
-  arn=$(aws acm list-certificates --profile "rt-$env" --region "$REGION" \
+  # Root of the env's internal CA, from the chains on the wildcard ACM certs. Every wildcard cert
+  # whose leaf verifies must end in the same self-signed root, otherwise nothing is fetched.
+  local env=$1 arns arn tmp spki="" this
+  arns=$(aws acm list-certificates --profile "rt-$env" --region "$REGION" \
     --includes keyTypes=RSA_2048,RSA_3072,RSA_4096,EC_prime256v1,EC_secp384r1 \
-    --query "CertificateSummaryList[?DomainName=='*.${env}.boyd.internal'].CertificateArn | [0]" --output text 2>/dev/null)
-  [[ -z $arn || $arn == None ]] && return 1
-  chain=$(aws acm get-certificate --certificate-arn "$arn" --profile "rt-$env" --region "$REGION" \
-    --query CertificateChain --output text 2>/dev/null)
-  [[ -z $chain || $chain == None ]] && return 1
+    --query "CertificateSummaryList[?DomainName=='*.${env}.boyd.internal'].CertificateArn" --output text 2>/dev/null)
+  [[ -z $arns || $arns == None ]] && return 1
+  tmp=$(mktemp -d) || return 1
+  for arn in $arns; do
+    aws acm get-certificate --certificate-arn "$arn" --profile "rt-$env" --region "$REGION" \
+      --query Certificate --output text >"$tmp/leaf.pem" 2>/dev/null || continue
+    aws acm get-certificate --certificate-arn "$arn" --profile "rt-$env" --region "$REGION" \
+      --query CertificateChain --output text >"$tmp/chain.pem" 2>/dev/null || continue
+    awk '/BEGIN CERT/{buf=""} {buf=buf $0 "\n"} /END CERT/{last=buf} END{printf "%s", last}' "$tmp/chain.pem" >"$tmp/root.pem"
+    if ! self_signed "$tmp/root.pem" ||
+      ! openssl verify -CAfile "$tmp/root.pem" -untrusted "$tmp/chain.pem" "$tmp/leaf.pem" >/dev/null 2>&1; then
+      note "$env: ${arn##*/} doesn't chain to a self-signed root, skipped"
+      continue
+    fi
+    this=$(cert_spki "$tmp/root.pem")
+    [[ -n $this ]] || continue
+    if [[ -z $spki ]]; then
+      spki=$this
+      cp "$tmp/root.pem" "$tmp/ca.pem"
+    elif [[ $this != "$spki" ]]; then
+      note "$env: wildcard certs in ACM chain to different roots, ask the platform team which is real"
+      rm -rf "$tmp"
+      return 1
+    fi
+  done
+  if [[ -z $spki ]]; then rm -rf "$tmp"; return 1; fi
   mkdir -p "$STATE_DIR"
-  awk '/BEGIN CERT/{buf=""} {buf=buf $0 "\n"} /END CERT/{last=buf} END{printf "%s", last}' <<<"$chain" >"$STATE_DIR/ca-$env.pem"
+  mv "$tmp/ca.pem" "$STATE_DIR/ca-$env.pem"
+  rm -rf "$tmp"
 }
 
 ca_cn() { openssl x509 -in "$1" -noout -subject -nameopt multiline 2>/dev/null | awk -F'= ' '/commonName/{print $2; exit}'; }
@@ -125,15 +155,17 @@ ca_trusted() { local cn; cn=$(ca_cn "$1"); [[ -n $cn ]] && security dump-trust-s
 
 trust_cas() {
   say "Env CA trust"
-  local e name vpn pem
+  local e name vpn pem h hosts
   for e in "${ENVS[@]}"; do
     name=$(field "$e" 0) vpn=$(field "$e" 3)
     [[ $vpn == - ]] && continue
     pem="$STATE_DIR/ca-$name.pem"
     if ! fetch_ca "$name"; then note "$name: couldn't read the CA from ACM"; continue; fi
     if ca_trusted "$pem"; then note "$name: trusted"; continue; fi
-    note "$name: adding to login keychain (macOS will ask for your password)"
-    security add-trusted-cert -r trustRoot -k "$LOGIN_KEYCHAIN" "$pem" && note "$name: trusted"
+    hosts=()
+    for h in "${CA_HOSTS[@]}"; do hosts+=(-s "$h.$name.boyd.internal"); done
+    note "$name: adding to login keychain for ${CA_HOSTS[*]} (macOS will ask for your password)"
+    security add-trusted-cert -r trustRoot -p ssl "${hosts[@]}" -k "$LOGIN_KEYCHAIN" "$pem" && note "$name: trusted"
   done
 }
 
